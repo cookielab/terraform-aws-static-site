@@ -303,3 +303,62 @@ variable "oidc_callback_lambda_zip_path" {
   type    = string
   default = null
 }
+
+variable "custom_error_responses_enabled" {
+  description = "Map origin 403 and 404 to error_page_path. Turn off when the distribution also serves an API whose errors must reach the client. Always off with OIDC."
+  type        = bool
+  default     = true
+}
+
+variable "extra_origins" {
+  description = "Additional origins keyed by origin id. type \"s3\" reads a bucket through the module's origin access control (the bucket policy is yours); type \"https\" is a custom origin, HTTPS only."
+  type = map(object({
+    domain_name = string
+    type        = string
+    origin_path = optional(string, "")
+  }))
+  default = {}
+
+  validation {
+    condition     = alltrue([for o in values(var.extra_origins) : contains(["s3", "https"], o.type)])
+    error_message = "extra_origins type must be \"s3\" or \"https\"."
+  }
+}
+
+variable "ordered_cache_behaviors" {
+  description = "Additional cache behaviours, first match wins, after the OIDC and proxy_paths ones. origin is a key of extra_origins or \"default\" for the site bucket."
+  type = list(object({
+    path_pattern               = string
+    origin                     = string
+    allowed_methods            = list(string)
+    cached_methods             = optional(list(string), ["GET", "HEAD"])
+    cache_policy_id            = string
+    origin_request_policy_id   = optional(string)
+    response_headers_policy_id = optional(string)
+  }))
+  default = []
+}
+
+variable "default_cache_policy_id" {
+  description = "Cache policy of the default behaviour. Replaces forwarded_values and min_ttl, default_ttl, max_ttl."
+  type        = string
+  default     = null
+}
+
+variable "default_allowed_methods" {
+  description = "Allowed methods of the default behaviour. null allows all seven."
+  type        = list(string)
+  default     = null
+}
+
+variable "default_compress" {
+  description = "Compress responses of the default behaviour."
+  type        = bool
+  default     = false
+}
+
+variable "http_version" {
+  description = "Highest HTTP version viewers can use: http1.1, http2, http2and3 or http3."
+  type        = string
+  default     = "http2"
+}

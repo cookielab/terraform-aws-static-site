@@ -343,14 +343,37 @@ resource "aws_cloudfront_distribution" "this" {
     }
   }
 
+  dynamic "origin" {
+    for_each = var.extra_origins
+
+    content {
+      domain_name              = origin.value.domain_name
+      origin_id                = origin.key
+      origin_path              = origin.value.origin_path
+      origin_access_control_id = origin.value.type == "s3" ? aws_cloudfront_origin_access_control.this.id : null
+
+      dynamic "custom_origin_config" {
+        for_each = origin.value.type == "https" ? [1] : []
+
+        content {
+          http_port              = 80
+          https_port             = 443
+          origin_protocol_policy = "https-only"
+          origin_ssl_protocols   = ["TLSv1.2"]
+        }
+      }
+    }
+  }
+
   aliases = concat(var.domains, keys(var.extra_domains))
 
   enabled             = true
   is_ipv6_enabled     = true
   default_root_object = "index.html"
+  http_version        = var.http_version
 
   dynamic "custom_error_response" {
-    for_each = length(var.oidc) > 0 ? [] : [
+    for_each = length(var.oidc) > 0 || !var.custom_error_responses_enabled ? [] : [
       {
         error_code         = 404
         response_code      = var.override_status_code_404
@@ -372,23 +395,30 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   default_cache_behavior {
-    allowed_methods            = ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"]
+    allowed_methods            = coalesce(var.default_allowed_methods, ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"])
     cached_methods             = ["GET", "HEAD"]
     target_origin_id           = var.s3_bucket_name
     response_headers_policy_id = local.custom_headers ? aws_cloudfront_response_headers_policy.this[0].id : null
+    cache_policy_id            = var.default_cache_policy_id
+    compress                   = var.default_compress
 
-    forwarded_values {
-      query_string = false
+    # A cache policy replaces forwarded_values and the TTLs.
+    dynamic "forwarded_values" {
+      for_each = var.default_cache_policy_id == null ? [1] : []
 
-      cookies {
-        forward = length(var.oidc) == 0 ? "none" : "all"
+      content {
+        query_string = false
+
+        cookies {
+          forward = length(var.oidc) == 0 ? "none" : "all"
+        }
       }
     }
 
     viewer_protocol_policy = "redirect-to-https"
-    min_ttl                = var.min_ttl
-    default_ttl            = var.default_ttl
-    max_ttl                = var.max_ttl
+    min_ttl                = var.default_cache_policy_id == null ? var.min_ttl : null
+    default_ttl            = var.default_cache_policy_id == null ? var.default_ttl : null
+    max_ttl                = var.default_cache_policy_id == null ? var.max_ttl : null
 
     dynamic "lambda_function_association" {
       for_each = module.oidc.lambda_edge_function_arn != null ? [module.oidc.lambda_edge_function_arn] : []
@@ -457,6 +487,24 @@ resource "aws_cloudfront_distribution" "this" {
     }
   }
 
+  dynamic "ordered_cache_behavior" {
+    for_each = var.ordered_cache_behaviors
+
+    content {
+      path_pattern     = ordered_cache_behavior.value.path_pattern
+      allowed_methods  = ordered_cache_behavior.value.allowed_methods
+      cached_methods   = ordered_cache_behavior.value.cached_methods
+      target_origin_id = ordered_cache_behavior.value.origin == "default" ? var.s3_bucket_name : ordered_cache_behavior.value.origin
+
+      viewer_protocol_policy = "redirect-to-https"
+      compress               = true
+
+      cache_policy_id            = ordered_cache_behavior.value.cache_policy_id
+      origin_request_policy_id   = ordered_cache_behavior.value.origin_request_policy_id
+      response_headers_policy_id = ordered_cache_behavior.value.response_headers_policy_id
+    }
+  }
+
   price_class = var.cloudfront_price_class
 
   restrictions {
@@ -484,6 +532,15 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   tags = local.tags
+
+  lifecycle {
+    precondition {
+      condition = alltrue([
+        for b in var.ordered_cache_behaviors : b.origin == "default" || contains(keys(var.extra_origins), b.origin)
+      ])
+      error_message = "Every ordered_cache_behaviors origin must be \"default\" or a key of extra_origins."
+    }
+  }
 }
 
 resource "aws_route53_record" "this" {

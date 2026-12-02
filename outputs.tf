@@ -42,3 +42,11 @@ output "s3_kms_key_arn" {
 output "oidc_callback_url" {
   value = module.oidc.oidc_callback_url_base != null ? module.oidc.oidc_callback_url_base : null
 }
+
+output "aws_cloudfront_distribution_arn" {
+  value = aws_cloudfront_distribution.this.arn
+}
+
+output "aws_cloudfront_distribution_domain_name" {
+  value = aws_cloudfront_distribution.this.domain_name
+}
